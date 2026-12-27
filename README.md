@@ -8,6 +8,10 @@ GAPW splits the density into a soft part on the grid and corrections inside smal
 
 Image of the empty states up to 4 eV above the Fermi energy, 2 Å above an h-BN layer (`plot_hBN.py`).
 
+![STM images 2 Å above the He atom of the report and above h-BN](He_and_hBN_stm_gpw_gapw.png)
+
+The same for the He atom of the report (first image file of the run) and h-BN, 2 Å above the atoms (`plot_He_and_hBN.py`).
+
 ## Test set (`runs`)
 
 1. He atom, the input of the report (GAPW, and the same input with GPW)
@@ -25,13 +29,13 @@ Image of the empty states up to 4 eV above the Fermi energy, 2 Å above an h-BN 
 - [table_user_helium.md](table_user_helium.md): He atom; outside of 1 Å from the atom the images agree with GPW within 4E-7 bohr⁻³, inside they differ, as they must for the soft part.
 - In h-BN only N has corrections inside a sphere; B is treated as in GPW. With all electrons both elements have them.
 
-The image files (cube) are left out except for the two of the figure.
+The image files (cube) of the He atom and the two of h-BN in the figure are in `runs/1_user_He/*/after` and `runs/4_hBN/*/after`; the others are left out.
 
 ## Run it again
 
-The input of the report (`test.inp`) is not copied here; download it from the link above.
+The input of the report is `input_of_the_report/test.inp` (posted by Matt W in the CP2K mailing list, link above).
 
-    python3 make_inputs.py test.inp runs
+    python3 make_inputs.py input_of_the_report/test.inp runs
     export CP2K_DATA_DIR=<CP2K source tree>/data
     ./run_all.sh <folder with cp2k.psmp> after runs/*/*
     python3 compare_images.py runs after; python3 compare_user.py runs after
