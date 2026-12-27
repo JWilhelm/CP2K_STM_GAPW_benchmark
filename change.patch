@@ -1,0 +1,167 @@
+From 14aeb545b73daa6fbe9662b6f273f72b75023a16 Mon Sep 17 00:00:00 2001
+From: Jan Wilhelm <JWilhelm@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:49:49 +0100
+Subject: [PATCH] STM images: fix crash with GAPW
+
+For the orbital densities, the STM routine asked for the grid task list of the full basis functions, which GAPW normally does not build. With GAPW it now uses the soft basis functions and omits the corrections inside the atomic spheres, which are localized near the nuclei.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/input_cp2k_print_dft.F               |  4 ++-
+ src/stm_images.F                         | 11 ++++--
+ tests/QS/regtest-gapw-2/H2O-gapw-stm.inp | 46 ++++++++++++++++++++++++
+ tests/QS/regtest-gapw-2/TEST_FILES.toml  |  3 ++
+ tests/matchers.toml                      |  6 ++++
+ 5 files changed, 67 insertions(+), 3 deletions(-)
+ create mode 100644 tests/QS/regtest-gapw-2/H2O-gapw-stm.inp
+
+diff --git a/src/input_cp2k_print_dft.F b/src/input_cp2k_print_dft.F
+index 1d32b89909..558c5c8986 100644
+--- a/src/input_cp2k_print_dft.F
++++ b/src/input_cp2k_print_dft.F
+@@ -3273,7 +3273,9 @@ CONTAINS
+       NULLIFY (keyword)
+ 
+       CALL cp_print_key_section_create(print_key, __LOCATION__, "STM", &
+-                                       description="Controls the printing of cubes for the generation of STM images.", &
++                                       description="Controls the printing of cubes for the generation of STM images. "// &
++                                       "With GAPW, they are computed from the soft basis functions, without the "// &
++                                       "corrections inside the atomic spheres.", &
+                                        print_level=debug_print_level, filename="")
+       CALL keyword_create(keyword, __LOCATION__, name="stride", &
+                           description="The stride (X,Y,Z) used to write the cube file "// &
+diff --git a/src/stm_images.F b/src/stm_images.F
+index 4177ed5481..7c817dd213 100644
+--- a/src/stm_images.F
++++ b/src/stm_images.F
+@@ -14,6 +14,7 @@
+ ! **************************************************************************************************
+ MODULE stm_images
+    USE cp_array_utils,                  ONLY: cp_1d_r_p_type
++   USE cp_control_types,                ONLY: dft_control_type
+    USE cp_dbcsr_api,                    ONLY: dbcsr_copy,&
+                                               dbcsr_deallocate_matrix,&
+                                               dbcsr_p_type,&
+@@ -50,7 +51,8 @@ MODULE stm_images
+    USE qs_collocate_density,            ONLY: calculate_rho_elec
+    USE qs_environment_types,            ONLY: get_qs_env,&
+                                               qs_environment_type
+-   USE qs_ks_types,                     ONLY: qs_ks_env_type
++   USE qs_ks_types,                     ONLY: get_ks_env,&
++                                              qs_ks_env_type
+    USE qs_mo_types,                     ONLY: get_mo_set,&
+                                               mo_set_type
+    USE qs_rho_types,                    ONLY: qs_rho_get,&
+@@ -280,12 +282,15 @@ CONTAINS
+       TYPE(cp_fm_struct_type), POINTER                   :: fm_struct_tmp
+       TYPE(cp_fm_type)                                   :: matrix_v, matrix_vf
+       TYPE(cp_logger_type), POINTER                      :: logger
++      TYPE(dft_control_type), POINTER                    :: dft_control
+ 
+       CALL timeset(routineN, handle)
+ 
+       logger => cp_get_default_logger()
+       NULLIFY (fm_struct_tmp)
+ 
++      CALL get_ks_env(ks_env, dft_control=dft_control)
++
+       nspin = SIZE(mo_arrays)
+ 
+       IF (output_unit > 0) WRITE (output_unit, '(T2,A)') ""
+@@ -364,9 +369,11 @@ CONTAINS
+ 
+          DO i = 1, SIZE(stm_th_torb)
+             iorb = stm_th_torb(i)
++            ! GAPW: soft basis functions only, without the corrections inside the atomic spheres (localized near the nuclei)
+             CALL calculate_rho_elec(matrix_p=stm_density_ao, &
+                                     rho=wf_r, rho_gspace=wf_g, &
+-                                    ks_env=ks_env, der_type=iorb)
++                                    ks_env=ks_env, der_type=iorb, &
++                                    soft_valid=dft_control%qs_control%gapw)
+ 
+             oname = torb_string(iorb)
+ !         fname = "STM_"//TRIM(torb_string(iorb))
+diff --git a/tests/QS/regtest-gapw-2/H2O-gapw-stm.inp b/tests/QS/regtest-gapw-2/H2O-gapw-stm.inp
+new file mode 100644
+index 0000000000..f02dacf112
+--- /dev/null
++++ b/tests/QS/regtest-gapw-2/H2O-gapw-stm.inp
+@@ -0,0 +1,46 @@
++&GLOBAL
++  PROJECT H2O-gapw-stm
++  RUN_TYPE ENERGY
++&END GLOBAL
++
++&FORCE_EVAL
++  METHOD Quickstep
++  &DFT
++    BASIS_SET_FILE_NAME BASIS_SET
++    POTENTIAL_FILE_NAME POTENTIAL
++    &MGRID
++      CUTOFF 200
++    &END MGRID
++    &PRINT
++      &STM
++        BIAS [eV] -3.0
++        STRIDE 9
++      &END STM
++    &END PRINT
++    &QS
++      METHOD GAPW
++    &END QS
++    &XC
++      &XC_FUNCTIONAL PADE
++      &END XC_FUNCTIONAL
++    &END XC
++  &END DFT
++  &SUBSYS
++    &CELL
++      ABC 5.0 5.0 5.0
++    &END CELL
++    &COORD
++      O   3.500000    3.500000    3.434435
++      H   3.500000    2.743063    4.021458
++      H   3.500000    4.256937    4.021458
++    &END COORD
++    &KIND H
++      BASIS_SET DZVP-GTH-PADE
++      POTENTIAL GTH-PADE-q1
++    &END KIND
++    &KIND O
++      BASIS_SET DZVP-GTH-PADE
++      POTENTIAL GTH-PADE-q6
++    &END KIND
++  &END SUBSYS
++&END FORCE_EVAL
+diff --git a/tests/QS/regtest-gapw-2/TEST_FILES.toml b/tests/QS/regtest-gapw-2/TEST_FILES.toml
+index 513eb4936a..57deeb4f37 100644
+--- a/tests/QS/regtest-gapw-2/TEST_FILES.toml
++++ b/tests/QS/regtest-gapw-2/TEST_FILES.toml
+@@ -14,4 +14,7 @@
+ "H2-pbe-restart-rerun.inp" = [{matcher = "E_total", tol = 7e-13, ref = -0.60698327541577}]
+ # All-electron potential of an element beyond Kr
+ "Sr-all-electron.inp"      = [{matcher = "E_total", tol = 1.0E-10, ref = -3123.622211478683}]
++"H2O-gapw-stm.inp"         = [
++  {matcher = "Cube_last_value", file = "H2O-gapw-stm-STM_00_00001-1_0.cube", tol = 1.0E-4, ref = 3.77149E-02}
++]
+ #EOF
+diff --git a/tests/matchers.toml b/tests/matchers.toml
+index cc4fc74c03..98472dc05a 100644
+--- a/tests/matchers.toml
++++ b/tests/matchers.toml
+@@ -105,6 +105,12 @@ column  = 1
+ regex   = true
+ first   = true
+ 
++[Cube_last_value]
++class   = 'GenericMatcher'
++pattern = '(\S+)\s*$'
++column  = 1
++regex   = true
++
+ [Shake_colvar_multiplier]
+ class   = 'GenericMatcher'
+ pattern = 'Shake  Lagrangian Multipliers:'
+-- 
+2.52.0
+
